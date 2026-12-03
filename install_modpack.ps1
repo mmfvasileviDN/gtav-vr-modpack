@@ -24,6 +24,65 @@ $extraDir   = Join-Path $modPackDir "ExtraAssets"
 $profSrcDir = Join-Path $modPackDir "Profiles"
 $suiteDir   = Join-Path $gtavxrRoot "Suite"
 
+# Auto-unpack or auto-download ModPack + DLSS from GitHub Release v4.0 if ModPack\Packages is not unpacked yet!
+$releaseBaseUrl = "https://github.com/mmfvasileviDN/gtav-vr-modpack/releases/download/v4.0"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$dlssTargetDir = Join-Path $gtavxrRoot "dlss"
+if (-not (Test-Path (Join-Path $dlssTargetDir "nvngx_dlss.dll"))) {
+    $dlssZip = Join-Path $gtavxrRoot "1b_DLSS_Plugin.zip"
+    if (-not (Test-Path $dlssZip)) {
+        Write-Host "  Скачивание плагина NVIDIA DLSS с GitHub Releases..." -ForegroundColor Cyan
+        & curl.exe -L --fail -o $dlssZip "$releaseBaseUrl/1b_DLSS_Plugin.zip"
+    }
+    if (Test-Path $dlssZip) {
+        New-Item -ItemType Directory -Force -Path $dlssTargetDir | Out-Null
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($dlssZip, $dlssTargetDir)
+    }
+}
+
+if (-not (Test-Path $pkgDir)) {
+    $fullZip = Join-Path $gtavxrRoot "2_Tarkov_Arsenal_VR_ModPack_v4_2Saves.zip"
+    if (-not (Test-Path $fullZip)) {
+        Write-Host "  Подготовка частей модпака (ModPack_v4.part1..part8)..." -ForegroundColor Cyan
+        for ($pNum = 1; $pNum -le 8; $pNum++) {
+            $partFile = Join-Path $gtavxrRoot "ModPack_v4.part$pNum"
+            if (-not (Test-Path $partFile)) {
+                Write-Host ("    Скачивание ModPack_v4.part{0} с GitHub Releases..." -f $pNum) -ForegroundColor Yellow
+                & curl.exe -L --fail -o $partFile "$releaseBaseUrl/ModPack_v4.part$pNum"
+                if ($LASTEXITCODE -ne 0 -or -not (Test-Path $partFile)) {
+                    throw "Не удалось найти или скачать ModPack_v4.part$pNum! Положите все части ModPack_v4.part1..8 в папку $gtavxrRoot или проверьте интернет."
+                }
+            }
+        }
+        Write-Host "  Сборка единого архива 2_Tarkov_Arsenal_VR_ModPack_v4_2Saves.zip из частей..." -ForegroundColor Cyan
+        $outFs = [System.IO.File]::Create($fullZip)
+        try {
+            for ($pNum = 1; $pNum -le 8; $pNum++) {
+                $partFile = Join-Path $gtavxrRoot "ModPack_v4.part$pNum"
+                $inFs = [System.IO.File]::OpenRead($partFile)
+                try { $inFs.CopyTo($outFs) } finally { $inFs.Close() }
+            }
+        } finally {
+            $outFs.Close()
+        }
+    }
+    Write-Host "  Распаковка Модпака v4.0 и 2 сохранений..." -ForegroundColor Cyan
+    $zipArc = [System.IO.Compression.ZipFile]::OpenRead($fullZip)
+    try {
+        foreach ($entry in $zipArc.Entries) {
+            if ([string]::IsNullOrEmpty($entry.Name)) { continue }
+            $destFile = Join-Path $gtavxrRoot ($entry.FullName.Replace('/', '\'))
+            $destParent = Split-Path -Parent $destFile
+            if (-not (Test-Path $destParent)) { New-Item -ItemType Directory -Force -Path $destParent | Out-Null }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destFile, $true)
+        }
+    } finally {
+        $zipArc.Dispose()
+    }
+}
+
 if (-not (Test-Path $pkgDir)) {
     throw "Не найдена папка ModPack\Packages по пути: $pkgDir"
 }
